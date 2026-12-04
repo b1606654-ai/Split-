@@ -1,0 +1,97 @@
+name: Build VORTEX STUDIO APK
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "VORTEX-STUDIO-V2.0-Complete-Project.zip"
+      - ".github/workflows/build.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    env:
+      PROJECT_ZIP: VORTEX-STUDIO-V2.0-Complete-Project.zip
+
+    steps:
+      - name: Download repository files
+        uses: actions/checkout@v4
+
+      - name: Check project ZIP
+        shell: bash
+        run: |
+          if [ ! -f "$PROJECT_ZIP" ]; then
+            echo "::error::Project ZIP not found: $PROJECT_ZIP"
+            echo "Upload the VORTEX STUDIO project ZIP to the repository root."
+            exit 1
+          fi
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Extract Android project
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/vortex-project"
+          unzip -q "$PROJECT_ZIP" -d "$RUNNER_TEMP/vortex-project"
+
+          PROJECT_DIR="$(find "$RUNNER_TEMP/vortex-project" -type f \\( -name settings.gradle -o -name settings.gradle.kts \\) -printf '%h\\n' | head -n 1)"
+
+          if [ -z "$PROJECT_DIR" ]; then
+            echo "::error::Could not find settings.gradle or settings.gradle.kts in the ZIP."
+            echo "Make sure the ZIP contains the complete Android Studio project."
+            exit 1
+          fi
+
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Android project found at: $PROJECT_DIR"
+
+      - name: Build debug APK
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon assembleDebug
+          else
+            gradle --no-daemon assembleDebug
+          fi
+
+      - name: Locate APK
+        id: apk
+        shell: bash
+        run: |
+          APK_PATH="$(find "$PROJECT_DIR" -type f -path "*/build/outputs/apk/debug/*.apk" | head -n 1)"
+
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::Build finished but no debug APK was found."
+            exit 1
+          fi
+
+          echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
+          echo "APK created: $APK_PATH"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: VORTEX-STUDIO-debug-APK
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14
+          
