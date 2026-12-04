@@ -1,0 +1,104 @@
+name: Build VORTEX STUDIO APK
+
+on:
+  workflow_dispatch:
+  push:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      PROJECT_ZIP: VORTEX-STUDIO-V2.0-Complete-Project.zip
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check project ZIP
+        shell: bash
+        run: |
+          if [ ! -f "$PROJECT_ZIP" ]; then
+            echo "::error::Missing $PROJECT_ZIP in the repository root."
+            exit 1
+          fi
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Verify Android SDK
+        shell: bash
+        run: |
+          if [ ! -d "$ANDROID_HOME" ]; then
+            echo "::error::Android SDK directory not found: $ANDROID_HOME"
+            exit 1
+          fi
+          echo "Android SDK: $ANDROID_HOME"
+          ls "$ANDROID_HOME/platforms" || true
+
+      - name: Set up Gradle 8.9
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Extract Android project
+        shell: bash
+        run: |
+          EXTRACT_DIR="$RUNNER_TEMP/vortex-project"
+          mkdir -p "$EXTRACT_DIR"
+          unzip -q "$PROJECT_ZIP" -d "$EXTRACT_DIR"
+
+          PROJECT_FILE="$(find "$EXTRACT_DIR" -type f -name settings.gradle -print -quit)"
+          if [ -z "$PROJECT_FILE" ]; then
+            PROJECT_FILE="$(find "$EXTRACT_DIR" -type f -name settings.gradle.kts -print -quit)"
+          fi
+
+          if [ -z "$PROJECT_FILE" ]; then
+            echo "::error::No settings.gradle or settings.gradle.kts found inside the ZIP."
+            echo "The ZIP must contain a complete Android Gradle project."
+            echo "ZIP contents:"
+            unzip -l "$PROJECT_ZIP" | head -80
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$PROJECT_FILE")"
+          echo "PROJECT_DIR=$PROJECT_DIR" >> "$GITHUB_ENV"
+          echo "Found Android project at: $PROJECT_DIR"
+
+      - name: Build debug APK
+        shell: bash
+        run: |
+          cd "$PROJECT_DIR"
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon assembleDebug
+          else
+            gradle --no-daemon assembleDebug
+          fi
+
+      - name: Find APK
+        id: apk
+        shell: bash
+        run: |
+          APK_PATH="$(find "$PROJECT_DIR" -type f -path "*/build/outputs/apk/debug/*.apk" -print -quit)"
+          if [ -z "$APK_PATH" ]; then
+            echo "::error::Build completed but app-debug.apk was not found."
+            exit 1
+          fi
+          echo "path=$APK_PATH" >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VORTEX-STUDIO-debug-APK
+          path: ${{ steps.apk.outputs.path }}
+          if-no-files-found: error
+          retention-days: 14
+          
